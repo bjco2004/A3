@@ -1,1 +1,195 @@
+import java.util.*;
 
+public class RouteToGateway {
+
+    static final long INF = Long.MAX_VALUE / 2;
+
+    @SuppressWarnings("unchecked")
+    static long[] dijkstra(List<int[]>[] adj, int src, int n) {
+        long[] dist = new long[n];
+        Arrays.fill(dist, INF);
+        dist[src] = 0;
+        PriorityQueue<long[]> pq = new PriorityQueue<>(Comparator.comparingLong(a -> a[0]));
+        pq.offer(new long[]{0, src});
+        while (!pq.isEmpty()) {
+            long[] cur = pq.poll();
+            long d = cur[0];
+            int u = (int) cur[1];
+            if (d > dist[u]) continue;
+            for (int[] edge : adj[u]) {
+                int v = edge[0];
+                long w = edge[1];
+                if (dist[u] + w < dist[v]) {
+                    dist[v] = dist[u] + w;
+                    pq.offer(new long[]{dist[v], v});
+                }
+            }
+        }
+        return dist;
+    }
+
+    @SuppressWarnings("unchecked")
+    static long[] dijkstraWithPred(List<int[]>[] adj, int src, int n, List<Integer>[] pred) {
+        long[] dist = new long[n];
+        Arrays.fill(dist, INF);
+        dist[src] = 0;
+        for (int i = 0; i < n; i++) pred[i] = new ArrayList<>();
+        PriorityQueue<long[]> pq = new PriorityQueue<>(Comparator.comparingLong(a -> a[0]));
+        pq.offer(new long[]{0, src});
+        while (!pq.isEmpty()) {
+            long[] cur = pq.poll();
+            long d = cur[0];
+            int u = (int) cur[1];
+            if (d > dist[u]) continue;
+            for (int[] edge : adj[u]) {
+                int v = edge[0];
+                long w = edge[1];
+                long nd = dist[u] + w;
+                if (nd < dist[v]) {
+                    dist[v] = nd;
+                    pred[v].clear();
+                    pred[v].add(u);
+                    pq.offer(new long[]{dist[v], v});
+                } else if (nd == dist[v]) {
+                    if (!pred[v].contains(u)) pred[v].add(u);
+                }
+            }
+        }
+        return dist;
+    }
+
+    // Collect all next hops from SA toward destination node
+    static void collectNextHopsFromSA(int node, int sa, List<Integer>[] pred, Set<Integer> result) {
+        if (pred[node] == null || pred[node].isEmpty()) return;
+        for (int p : pred[node]) {
+            if (p == sa) {
+                result.add(node);
+            } else {
+                collectNextHopsFromSA(p, sa, pred, result);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        int n = sc.nextInt();
+
+        int[][] matrix = new int[n][n];
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                matrix[i][j] = sc.nextInt();
+
+        // Read gateway line
+        sc.nextLine(); // consume leftover newline after matrix
+        String gatewayLine = sc.nextLine().trim();
+        while (gatewayLine.isEmpty()) gatewayLine = sc.nextLine().trim();
+
+        Set<Integer> gatewaySet = new HashSet<>();
+        List<Integer> gateways = new ArrayList<>();
+        for (String s : gatewayLine.split("\\s+")) {
+            int g = Integer.parseInt(s) - 1; // 0-indexed
+            gatewaySet.add(g);
+            gateways.add(g);
+        }
+        Collections.sort(gateways);
+
+        int sa = sc.nextInt() - 1; // 0-indexed
+
+        // Build adjacency list with NO outgoing edges from gateways.
+        // This enforces:
+        //   (1) Gateways cannot be intermediates on the path to SA.
+        //   (2) Once past SA, no gateway can be an intermediate before the destination gateway.
+        List<int[]>[] adjNoGW = new List[n];
+        for (int i = 0; i < n; i++) adjNoGW[i] = new ArrayList<>();
+
+        for (int i = 0; i < n; i++) {
+            if (gatewaySet.contains(i)) continue; // gateways have no outgoing edges
+            for (int j = 0; j < n; j++) {
+                if (matrix[i][j] > 0) {
+                    adjNoGW[i].add(new int[]{j, matrix[i][j]});
+                }
+            }
+        }
+
+        // Transpose of adjNoGW (reverse all edges)
+        List<int[]>[] adjNoGW_T = new List[n];
+        for (int i = 0; i < n; i++) adjNoGW_T[i] = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            for (int[] edge : adjNoGW[i]) {
+                int j = edge[0], w = edge[1];
+                adjNoGW_T[j].add(new int[]{i, w});
+            }
+        }
+
+        // distFromSA[v] = shortest path SA -> v (no GW intermediates)
+        long[] distFromSA = dijkstra(adjNoGW, sa, n);
+
+        // distToSA[v] = shortest path v -> SA (no GW intermediates)
+        // Computed via Dijkstra on transpose from SA
+        List<Integer>[] predToSA = new List[n];
+        long[] distToSA = dijkstraWithPred(adjNoGW_T, sa, n, predToSA);
+        // predToSA[v] = predecessors of v in transpose shortest-path tree from SA
+        //             = the node AFTER v on the forward shortest path v -> SA
+        //             = next hop from v toward SA
+
+        // For SA itself: need next hop toward each gateway on path SA -> g
+        List<Integer>[] predFromSA = new List[n];
+        dijkstraWithPred(adjNoGW, sa, n, predFromSA);
+
+        // Collect non-gateway routers
+        List<Integer> nonGateways = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (!gatewaySet.contains(i)) nonGateways.add(i);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int src : nonGateways) {
+            sb.append("Forwarding Table for ").append(src + 1).append("\n");
+            sb.append("To Cost Next Hop\n");
+
+            for (int g : gateways) {
+                long costToSA = distToSA[src];
+                long costSAtoG = distFromSA[g];
+
+                if (costToSA == INF || costSAtoG == INF) {
+                    sb.append(g + 1).append(" -1 -1\n");
+                    continue;
+                }
+
+                long totalCost = costToSA + costSAtoG;
+                List<String> nextHops = new ArrayList<>();
+
+                if (src == sa) {
+                    // src IS the SA; next hop is first step on SA -> g
+                    Set<Integer> nhSet = new LinkedHashSet<>();
+                    collectNextHopsFromSA(g, sa, predFromSA, nhSet);
+                    List<Integer> nhList = new ArrayList<>(nhSet);
+                    Collections.sort(nhList);
+                    for (int nh : nhList) nextHops.add(String.valueOf(nh + 1));
+                } else {
+                    // Next hop from src toward SA = predToSA[src] (in transpose = forward successor)
+                    if (predToSA[src].isEmpty()) {
+                        sb.append(g + 1).append(" -1 -1\n");
+                        continue;
+                    }
+                    List<Integer> nhList = new ArrayList<>(predToSA[src]);
+                    Collections.sort(nhList);
+                    for (int nh : nhList) nextHops.add(String.valueOf(nh + 1));
+                }
+
+                if (nextHops.isEmpty()) {
+                    sb.append(g + 1).append(" -1 -1\n");
+                } else {
+                    sb.append(g + 1).append(" ").append(totalCost)
+                      .append(" ").append(String.join(",", nextHops)).append("\n");
+                }
+            }
+
+            sb.append("\n");
+        }
+
+        System.out.print(sb.toString().stripTrailing());
+        System.out.println();
+    }
+}
